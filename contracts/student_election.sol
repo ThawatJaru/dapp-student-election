@@ -34,6 +34,9 @@ contract StudentElection {
     uint256 public votingStartTime;
     uint256 public votingEndTime;
     bool public applicationsClosed;
+    bool public electionFinalized;
+    bool public tiePendingResolution;
+    uint256 public winnerCandidateId;
 
     //event
     event WhitelistUpdated(address indexed student, bool status);
@@ -43,6 +46,10 @@ contract StudentElection {
 
     event CandidateApplied(uint256 indexed candidateId, address indexed candidate, string name);
     event VotingStarted(uint256 startTime, uint256 endTime);
+    event VoteCast(address indexed voter, uint256 indexed candidateId);
+    event TieDetected(uint256 maxVotes);
+    event ElectionFinalized(uint256 indexed winnerId, address indexed winner, uint256 voteCount);
+    event WinnerSelected(uint256 indexed winnerId, address indexed winner, uint256 voteCount);
 
     constructor() {
         admin = msg.sender;
@@ -53,7 +60,15 @@ contract StudentElection {
         _;
     }
     
-    //register or remove student
+    // register a new student
+    function registerStudent(address student) external onlyAdmin {
+        require(student != address(0), "Invalid student address");
+        require(!isStudent[student], "Student already registered");
+        isStudent[student] = true;
+        emit StudentStatusUpdated(student, true);
+    }
+
+    // activate or deactivate an existing student
     function setStudentStatus(address student, bool status) external onlyAdmin {
         require(student != address(0), "Invalid student address");
         require(isStudent[student], "Student not registered");
@@ -64,6 +79,7 @@ contract StudentElection {
     //allow or prevent student from applying as candidate
     function setWhitelistStatus(address student, bool status) external onlyAdmin {
         require(student != address(0), "Invalid student address");
+        require(isStudent[student], "Student not registered");
         isWhitelisted[student] = status;
         emit WhitelistUpdated(student, status);
     }
@@ -73,7 +89,6 @@ contract StudentElection {
         require(student != address(0), "Invalid student address");
         require(isStudent[student], "Student not registered");
         require (score <= 100, "Score cannot exceed 100");
-        require (score >= 0, "Invalid score");
         eligibilityScore[student] = score;
         emit EligibilityScoreUpdated(student, score);
     }
@@ -86,11 +101,12 @@ contract StudentElection {
         emit BlacklistUpdated(student, status);
     }
 
-    //appylying as candidate
+    // applying as candidate
     function applyAsCandidate(string calldata name, string calldata manifesto) external payable {
-        require(isStudent[msg.sender],"Student not registered");
-        require(isWhitelisted[msg.sender],"Student not whitelisted");
-        require(eligibilityScore[msg.sender] > ELIGIBILITY_SCORE,"Eligibility score must be greater than 50");
+        require(isStudent[msg.sender], "Student not registered");
+        require(!isBlacklisted[msg.sender], "Student is blacklisted");
+        require(isWhitelisted[msg.sender], "Student not whitelisted");
+        require(eligibilityScore[msg.sender] > ELIGIBILITY_SCORE, "Eligibility score must be greater than 50");
         require(!hasApplied[msg.sender],"Student already applied");
         require(!applicationsClosed,"Applications are closed");
         require(candidates.length < MAX_CANDIDATES,"Maximum candidates reached");
@@ -112,21 +128,140 @@ contract StudentElection {
         hasApplied[msg.sender] = true;
 
         emit CandidateApplied(candidateId,msg.sender,name);
-        // Candidate #5 automatically closes applications
-        // and starts the voting period.
+
         if (candidates.length == MAX_CANDIDATES) {
-
             applicationsClosed = true;
-
-            votingStartTime = block.timestamp;
-
-            votingEndTime =
-                block.timestamp + VOTING_DURATION;
-
-            emit VotingStarted(
-                votingStartTime,
-                votingEndTime
-            );
         }
+    }
+
+    // admin starts voting after applications are closed
+    function startVoting() external onlyAdmin {
+        require(applicationsClosed, "Applications are still open");
+        require(candidates.length > 0, "No candidates registered");
+        require(votingStartTime == 0, "Voting already started");
+
+        votingStartTime = block.timestamp;
+        votingEndTime = block.timestamp + VOTING_DURATION;
+
+        emit VotingStarted(votingStartTime, votingEndTime);
+    }
+
+    function vote(uint256 candidateId) external {
+        require(votingStartTime != 0, "Voting has not started");
+        require(block.timestamp >= votingStartTime, "Voting has not started");
+        require(block.timestamp <= votingEndTime, "Voting has ended");
+        require(isStudent[msg.sender], "Not a registered student");
+        require(!isBlacklisted[msg.sender], "Student is blacklisted");
+        require(!hasVoted[msg.sender], "Already voted");
+
+        uint256 index = candidateId - 1;
+        require(index < candidates.length, "Invalid candidate");
+        require(candidates[index].id == candidateId, "Invalid candidate");
+
+        candidates[index].voteCount++;
+        hasVoted[msg.sender] = true;
+
+        emit VoteCast(msg.sender, candidateId);
+    }
+
+    function getCandidateCount() external view returns (uint256) {
+        return candidates.length;
+    }
+
+    function isVotingActive() external view returns (bool) {
+        return votingStartTime != 0
+            && block.timestamp >= votingStartTime
+            && block.timestamp <= votingEndTime;
+    }
+
+    // finalize the election after voting ends; if there is a tie, admin must call selectWinner
+    function finalizeElection() external {
+        require(votingStartTime != 0, "Voting has not started");
+        require(block.timestamp > votingEndTime, "Voting is still active");
+        require(!electionFinalized, "Election already finalized");
+        require(!tiePendingResolution, "Tie pending admin resolution");
+        require(candidates.length > 0, "No candidates");
+
+        (uint256 maxVotes, uint256 tiedCount) = _getTopVoteStats();
+
+        if (tiedCount > 1) {
+            tiePendingResolution = true;
+            emit TieDetected(maxVotes);
+            return;
+        }
+
+        uint256 winnerIndex = _getFirstCandidateIndexWithVotes(maxVotes);
+        _setWinner(winnerIndex);
+    }
+
+    // admin breaks a tie by choosing one of the tied candidates
+    function selectWinner(uint256 candidateId) external onlyAdmin {
+        require(tiePendingResolution, "No tie to resolve");
+        require(!electionFinalized, "Election already finalized");
+
+        uint256 index = candidateId - 1;
+        require(index < candidates.length, "Invalid candidate");
+        require(candidates[index].id == candidateId, "Invalid candidate");
+
+        (uint256 maxVotes, ) = _getTopVoteStats();
+        require(candidates[index].voteCount == maxVotes, "Candidate not tied for first place");
+
+        tiePendingResolution = false;
+        _setWinner(index);
+
+        Candidate memory winner = candidates[index];
+        emit WinnerSelected(winner.id, winner.wallet, winner.voteCount);
+    }
+
+    function getWinner()
+        external
+        view
+        returns (
+            uint256 winnerId,
+            address winnerWallet,
+            string memory winnerName,
+            uint256 winnerVotes
+        )
+    {
+        require(electionFinalized, "Election not finalized");
+
+        uint256 index = winnerCandidateId - 1;
+        Candidate memory winner = candidates[index];
+        return (winner.id, winner.wallet, winner.name, winner.voteCount);
+    }
+
+    function _getTopVoteStats()
+        internal
+        view
+        returns (uint256 maxVotes, uint256 tiedCount)
+    {
+        for (uint256 i = 0; i < candidates.length; i++) {
+            if (candidates[i].voteCount > maxVotes) {
+                maxVotes = candidates[i].voteCount;
+                tiedCount = 1;
+            } else if (candidates[i].voteCount == maxVotes) {
+                tiedCount++;
+            }
+        }
+    }
+
+    function _getFirstCandidateIndexWithVotes(uint256 votes)
+        internal
+        view
+        returns (uint256)
+    {
+        for (uint256 i = 0; i < candidates.length; i++) {
+            if (candidates[i].voteCount == votes) {
+                return i;
+            }
+        }
+        revert("No candidate found");
+    }
+
+    function _setWinner(uint256 index) internal {
+        Candidate memory winner = candidates[index];
+        electionFinalized = true;
+        winnerCandidateId = winner.id;
+        emit ElectionFinalized(winner.id, winner.wallet, winner.voteCount);
     }
 }
