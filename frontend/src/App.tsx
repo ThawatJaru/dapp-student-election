@@ -57,11 +57,11 @@ function App() {
           )}
 
           {!isLoading && !isError && isStudent && (
-            <p>✅ Registered Student</p>
+            <p>Registered Student</p>
           )}
 
           {!isLoading && !isError && !isStudent && (
-            <p>❌ Not a registered student</p>
+            <p>Not a registered student</p>
           )}
 
           <button onClick={() => disconnect()}>

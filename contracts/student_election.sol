@@ -103,6 +103,7 @@ contract StudentElection {
 
     // applying as candidate
     function applyAsCandidate(string calldata name, string calldata manifesto) external payable {
+        require(msg.sender != admin, "Admin can't be candidate");
         require(isStudent[msg.sender], "Student not registered");
         require(!isBlacklisted[msg.sender], "Student is blacklisted");
         require(isWhitelisted[msg.sender], "Student not whitelisted");
@@ -139,6 +140,8 @@ contract StudentElection {
         require(applicationsClosed, "Applications are still open");
         require(candidates.length > 0, "No candidates registered");
         require(votingStartTime == 0, "Voting already started");
+
+        applicationsClosed = true;
 
         votingStartTime = block.timestamp;
         votingEndTime = block.timestamp + VOTING_DURATION;
