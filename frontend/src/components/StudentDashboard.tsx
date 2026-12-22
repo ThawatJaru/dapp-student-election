@@ -4,6 +4,7 @@ import { electionContract } from '../contract'
 import { useElection, type Election } from '../hooks/useElection.ts'
 import { useTx } from '../hooks/useTx.ts'
 import { Card, Check, PhaseBanner, TxStatus } from './ui.tsx'
+import { Avatar } from './art'
 import { eth, shortAddress } from '../hooks/format.ts'
 
 type Me = {
@@ -38,7 +39,11 @@ export function StudentDashboard({ address }: { address: `0x${string}` }) {
 
   return (
     <div className="dashboard">
-      <h1>Student dashboard</h1>
+      <div className="page-head">
+        <span className="eyebrow">Student Council Election</span>
+        <h1>Welcome, student</h1>
+        <p className="muted">Check your status, run for a seat, and cast your vote.</p>
+      </div>
       <PhaseBanner e={e} />
       {myCandidate && <CandidatePanel e={e} id={myCandidate.id} />}
       <div className={me.applied ? '' : 'grid-2'}>
@@ -120,38 +125,45 @@ function Apply({ e, me }: { e: Election; me: Me }) {
 
 function CandidatePanel({ e, id }: { e: Election; id: bigint }) {
   const c = e.candidates.find((x) => x.id === id)!
-  const ranked = [...e.candidates].sort((a, b) => (b.voteCount > a.voteCount ? 1 : b.voteCount < a.voteCount ? -1 : 0))
+  const ranked = e.candidates.filter((x) => !x.disqualified).sort((a, b) => (b.voteCount > a.voteCount ? 1 : b.voteCount < a.voteCount ? -1 : 0))
   const rank = ranked.findIndex((x) => x.id === id) + 1
   const total = e.candidates.reduce((s, x) => s + x.voteCount, 0n)
 
   let status = 'Waiting for voting to start'
   if (e.phase === 'voting') status = 'Voting is open'
   if (e.phase === 'voting-ended') status = 'Voting ended, waiting to be finalized'
-  if (e.phase === 'tie') status = e.candidates.some((x) => x.id === id && x.voteCount === e.maxVotes) ? 'You are tied for first. The admin will choose the winner.' : 'There is a tie for first place.'
+  if (e.phase === 'tie') status = !c.disqualified && c.voteCount === e.maxVotes ? 'You are tied for first. The admin will choose the winner.' : 'There is a tie for first place.'
   if (e.phase === 'finalized') status = e.winner?.id === id ? 'You won the election!' : `The election was won by ${e.winner?.name}.`
+  if (c.disqualified && e.phase !== 'finalized') status = 'You have been disqualified by the admin. Votes for you no longer count and you cannot win.'
 
   return (
     <Card title="My candidacy">
       <div className="candidate-panel">
         <div>
           <span className="badge candidate">Candidate #{c.id.toString()}</span>
-          <h3>{c.name}</h3>
+          {c.disqualified && <span className="badge danger">Disqualified</span>}
+          <div className="cand-title">
+            <Avatar name={c.name} id={c.id} />
+            <h3>{c.name}</h3>
+          </div>
           <p className="manifesto">{c.manifesto}</p>
         </div>
         <div className="stats">
           <div><span className="muted">My votes</span><strong>{c.voteCount.toString()}</strong></div>
-          <div><span className="muted">Rank</span><strong>{e.votingStartTime ? `${rank} of ${e.candidates.length}` : '–'}</strong></div>
+          <div><span className="muted">Rank</span><strong>{e.votingStartTime && !c.disqualified ? `${rank} of ${ranked.length}` : '–'}</strong></div>
           <div><span className="muted">Total votes</span><strong>{total.toString()}</strong></div>
         </div>
       </div>
-      <p className={`alert ${e.winner?.id === id ? 'ok' : 'info'}`}>{status}</p>
+      <p className={`alert ${e.winner?.id === id ? 'ok' : c.disqualified ? 'error' : 'info'}`}>{status}</p>
     </Card>
   )
 }
 
 function Ballot({ e, me }: { e: Election; me: Me }) {
   const tx = useTx()
-  const [choice, setChoice] = useState<bigint | null>(null)
+  const [picked, setChoice] = useState<bigint | null>(null)
+  // drop the choice if that candidate got disqualified meanwhile
+  const choice = e.candidates.some((c) => c.id === picked && !c.disqualified) ? picked : null
   const canVote = e.phase === 'voting' && !me.voted && !me.blacklisted
   const showVotes = e.votingStartTime !== 0
   const total = e.candidates.reduce((s, c) => s + c.voteCount, 0n)
@@ -171,15 +183,18 @@ function Ballot({ e, me }: { e: Election; me: Me }) {
         <ul className="candidates">
           {e.candidates.map((c) => {
             const pct = total > 0n ? Number((c.voteCount * 100n) / total) : 0
+            const pickable = canVote && !c.disqualified
             return (
               <li
                 key={c.id.toString()}
-                className={`${choice === c.id ? 'selected' : ''} ${e.winner?.id === c.id ? 'winner' : ''} ${canVote ? 'selectable' : ''}`}
-                onClick={() => canVote && setChoice(c.id)}
+                className={`${choice === c.id ? 'selected' : ''} ${e.winner?.id === c.id ? 'winner' : ''} ${pickable ? 'selectable' : ''} ${c.disqualified ? 'disqualified' : ''}`}
+                onClick={() => pickable && setChoice(c.id)}
               >
                 <div className="cand-head">
-                  {canVote && <input type="radio" name="ballot" checked={choice === c.id} onChange={() => setChoice(c.id)} />}
+                  {canVote && <input type="radio" name="ballot" disabled={!pickable} checked={choice === c.id} onChange={() => setChoice(c.id)} />}
+                  <Avatar name={c.name} id={c.id} />
                   <strong>{c.name}</strong>
+                  {c.disqualified && <span className="badge danger">Disqualified</span>}
                   <span className="mono small" title={c.wallet}>{shortAddress(c.wallet)}</span>
                   {showVotes && <span className="votes">{c.voteCount.toString()} {c.voteCount === 1n ? 'vote' : 'votes'}</span>}
                   {e.winner?.id === c.id && <span className="badge winner">Winner</span>}

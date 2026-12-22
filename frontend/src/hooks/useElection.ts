@@ -8,6 +8,7 @@ export type Candidate = {
   name: string
   manifesto: string
   voteCount: bigint
+  disqualified: boolean
 }
 
 export type Phase =
@@ -22,7 +23,7 @@ export type Phase =
 export const PHASE_LABEL: Record<Phase, string> = {
   loading: 'Loading…',
   'applications-open': 'Applications open',
-  'applications-closed': 'Applications closed, waiting for voting to start',
+  'applications-closed': 'Candidate list full, waiting for voting to start',
   voting: 'Voting in progress',
   'voting-ended': 'Voting ended, waiting to be finalized',
   tie: 'Tie, waiting for the admin to pick a winner',
@@ -94,7 +95,9 @@ export function useElection() {
   else phase = 'applications-open'
 
   const list = candidates as readonly Candidate[]
-  const maxVotes = list.reduce((m, c) => (c.voteCount > m ? c.voteCount : m), 0n)
+  const eligible = list.filter((c) => !c.disqualified)
+  // highest vote count among candidates who are not disqualified
+  const maxVotes = eligible.reduce((m, c) => (c.voteCount > m ? c.voteCount : m), 0n)
 
   return {
     ready: true as const,
@@ -115,6 +118,7 @@ export function useElection() {
       : undefined,
     candidates: list,
     maxVotes,
+    eligibleCount: eligible.length,
     maxCandidates: Number(maxCandidates),
     eligibilityScore: Number(eligibilityScore),
     applicationFee,

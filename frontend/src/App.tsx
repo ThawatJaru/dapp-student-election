@@ -7,6 +7,8 @@ import { checkRole, type Role } from './hooks/roles'
 import { AdminDashboard } from './components/AdminDashboard.tsx'
 import { StudentDashboard } from './components/StudentDashboard.tsx'
 import { shortAddress } from './hooks/format.ts'
+import { Crest } from './components/art.tsx'
+import { CONTRACT_ADDRESS } from './contract'
 
 const ROLE_KEY = 'student-election-role'
 
@@ -53,29 +55,57 @@ function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">Student Election</div>
-        <div className="topbar-right">
-          <span className={`badge ${role}`}>{role === 'admin' ? 'Admin' : 'Student'}</span>
-          <span className="mono" title={address}>{shortAddress(address)}</span>
-          <button className="secondary" onClick={logout}>Log out</button>
+        <div className="container topbar-inner">
+          <div className="brand">
+            <Crest size={36} />
+            <div>
+              <span className="brand-top">Student Council</span>
+              <span className="brand-name">Election Portal</span>
+            </div>
+          </div>
+          <div className="topbar-right">
+            <span className={`badge ${role}`}>{role === 'admin' ? 'Admin' : 'Student'}</span>
+            <span className="mono wallet" title={address}>{shortAddress(address)}</span>
+            <button className="ghost" onClick={logout}>Log out</button>
+          </div>
         </div>
       </header>
 
-      {chainId !== sepolia.id ? (
-        <div className="alert error">
-          Your wallet is on the wrong network.{' '}
-          <button onClick={() => switchChain({ chainId: sepolia.id })}>Switch to Sepolia</button>
-        </div>
-      ) : roleError ? (
-        <div className="alert error">
-          {roleError} <button onClick={logout}>Back to login</button>
-        </div>
-      ) : role === 'admin' ? (
-        <AdminDashboard />
-      ) : (
-        <StudentDashboard address={address} />
-      )}
+      <main className="container">
+        {chainId !== sepolia.id ? (
+          <div className="alert error">
+            Your wallet is on the wrong network.{' '}
+            <button onClick={() => switchChain({ chainId: sepolia.id })}>Switch to Sepolia</button>
+          </div>
+        ) : roleError ? (
+          <div className="alert error">
+            {roleError} <button onClick={logout}>Back to login</button>
+          </div>
+        ) : role === 'admin' ? (
+          <AdminDashboard />
+        ) : (
+          <StudentDashboard address={address} />
+        )}
+      </main>
+
+      <Footer />
     </div>
+  )
+}
+
+function Footer() {
+  return (
+    <footer className="footer">
+      <div className="container footer-inner">
+        <span>Student Council Election Portal</span>
+        <span>
+          Secured on Ethereum Sepolia ·{' '}
+          <a href={`https://sepolia.etherscan.io/address/${CONTRACT_ADDRESS}`} target="_blank" rel="noreferrer">
+            View contract
+          </a>
+        </span>
+      </div>
+    </footer>
   )
 }
 

@@ -5,6 +5,7 @@ import { electionContract } from '../contract'
 import { useElection, type Election } from '../hooks/useElection.ts'
 import { useTx } from '../hooks/useTx.ts'
 import { Card, PhaseBanner, TxStatus } from './ui.tsx'
+import { Avatar } from './art'
 import { eth, shortAddress } from '../hooks/format.ts'
 
 export function AdminDashboard() {
@@ -14,7 +15,11 @@ export function AdminDashboard() {
   }
   return (
     <div className="dashboard">
-      <h1>Admin dashboard</h1>
+      <div className="page-head">
+        <span className="eyebrow">Election office</span>
+        <h1>Admin dashboard</h1>
+        <p className="muted">Manage the student register, candidates and the vote.</p>
+      </div>
       <PhaseBanner e={e} />
       <ElectionControls e={e} />
       <Students e={e} />
@@ -26,7 +31,7 @@ export function AdminDashboard() {
 function ElectionControls({ e }: { e: Election }) {
   const tx = useTx()
   const busy = tx.pending !== null
-  const send = (label: string, functionName: 'closeApplications' | 'startVoting' | 'finalizeElection' | 'withdraw') =>
+  const send = (label: string, functionName: 'startVoting' | 'finalizeElection' | 'withdraw') =>
     tx.send(label, { ...electionContract, functionName })
 
   return (
@@ -37,22 +42,21 @@ function ElectionControls({ e }: { e: Election }) {
         <div><span className="muted">Fees held</span><strong>{eth(e.balance)}</strong></div>
       </div>
       <div className="steps">
-        <Step n={1} title="Close applications" hint="Stops new candidates. Happens on its own when the limit is reached." done={e.applicationsClosed}>
-          <button disabled={busy || e.applicationsClosed || e.candidates.length === 0} onClick={() => send('Close applications', 'closeApplications')}>
-            Close applications
-          </button>
-        </Step>
-        <Step n={2} title="Start voting" hint="Opens a 15 minute voting window." done={e.votingStartTime !== 0}>
-          <button disabled={busy || e.phase !== 'applications-closed'} onClick={() => send('Start voting', 'startVoting')}>
+        <Step n={1} title="Start voting" hint="Closes candidate enrollment (even with fewer than 5 candidates) and opens a 15 minute voting window." done={e.votingStartTime !== 0}>
+          <button
+            disabled={busy || (e.phase !== 'applications-open' && e.phase !== 'applications-closed') || e.eligibleCount === 0}
+            title={e.eligibleCount === 0 ? 'Needs at least one candidate who is not disqualified' : undefined}
+            onClick={() => send('Start voting', 'startVoting')}
+          >
             Start voting
           </button>
         </Step>
-        <Step n={3} title="Finalize" hint="After voting ends. Ties go to you to resolve below." done={e.electionFinalized}>
+        <Step n={2} title="Finalize" hint="After voting ends. Ties go to you to resolve below." done={e.electionFinalized}>
           <button disabled={busy || e.phase !== 'voting-ended'} onClick={() => send('Finalize election', 'finalizeElection')}>
             Finalize election
           </button>
         </Step>
-        <Step n={4} title="Withdraw fees" hint="Sends collected application fees to the admin wallet." done={false}>
+        <Step n={3} title="Withdraw fees" hint="Sends collected application fees to the admin wallet." done={false}>
           <button className="secondary" disabled={busy || e.balance === 0n} onClick={() => send('Withdraw fees', 'withdraw')}>
             Withdraw {eth(e.balance)}
           </button>
@@ -169,7 +173,7 @@ function StudentRow({ r, tx, busy }: { r: Row; tx: ReturnType<typeof useTx>; bus
         <Toggle value={r.whitelisted} disabled={busy || !r.active} onChange={(v) => tx.send(`${v ? 'Whitelist' : 'Un-whitelist'} ${short}`, { ...electionContract, functionName: 'setWhitelistStatus', args: [r.addr, v] })} />
       </td>
       <td>
-        <Toggle danger value={r.blacklisted} disabled={busy || !r.active} onChange={(v) => tx.send(`${v ? 'Blacklist' : 'Un-blacklist'} ${short}`, { ...electionContract, functionName: 'setBlacklist', args: [r.addr, v] })} />
+        <Toggle danger title={r.applied ? 'Blacklisting a candidate disqualifies them from the election' : undefined} value={r.blacklisted} disabled={busy || !r.active} onChange={(v) => tx.send(`${v ? 'Blacklist' : 'Un-blacklist'} ${short}`, { ...electionContract, functionName: 'setBlacklist', args: [r.addr, v] })} />
       </td>
       <td>
         <div className="score">
@@ -193,14 +197,14 @@ function StudentRow({ r, tx, busy }: { r: Row; tx: ReturnType<typeof useTx>; bus
   )
 }
 
-function Toggle({ value, onChange, disabled, danger }: { value?: boolean; onChange: (v: boolean) => void; disabled?: boolean; danger?: boolean }) {
+function Toggle({ value, onChange, disabled, danger, title }: { value?: boolean; onChange: (v: boolean) => void; disabled?: boolean; danger?: boolean; title?: string }) {
   if (value === undefined) return <span className="muted">…</span>
   return (
     <button
       className={`toggle ${value ? (danger ? 'on danger' : 'on') : ''}`}
       disabled={disabled}
       onClick={() => onChange(!value)}
-      title="Click to change"
+      title={title ?? 'Click to change'}
     >
       {value ? 'Yes' : 'No'}
     </button>
@@ -215,17 +219,22 @@ function Candidates({ e }: { e: Election }) {
       {e.phase === 'tie' && (
         <p className="alert info">There is a tie for first place. Pick the winner from the tied candidates below.</p>
       )}
+      {e.candidates.some((c) => c.disqualified) && (
+        <p className="muted small">Disqualified candidates can't receive votes or win. Remove them from the blacklist to reinstate them.</p>
+      )}
       {e.candidates.length === 0 ? (
         <p className="muted">No one has applied yet. Eligible students apply from their own dashboard.</p>
       ) : (
         <ul className="candidates">
           {e.candidates.map((c) => {
             const pct = total > 0n ? Number((c.voteCount * 100n) / total) : 0
-            const tied = e.phase === 'tie' && c.voteCount === e.maxVotes
+            const tied = e.phase === 'tie' && !c.disqualified && c.voteCount === e.maxVotes
             return (
-              <li key={c.id.toString()} className={e.winner?.id === c.id ? 'winner' : ''}>
+              <li key={c.id.toString()} className={`${e.winner?.id === c.id ? 'winner' : ''} ${c.disqualified ? 'disqualified' : ''}`}>
                 <div className="cand-head">
+                  <Avatar name={c.name} id={c.id} />
                   <strong>#{c.id.toString()} {c.name}</strong>
+                  {c.disqualified && <span className="badge danger">Disqualified</span>}
                   <span className="mono small" title={c.wallet}>{shortAddress(c.wallet)}</span>
                   <span className="votes">{c.voteCount.toString()} {c.voteCount === 1n ? 'vote' : 'votes'}</span>
                 </div>

@@ -1,6 +1,5 @@
 // Address of the deployed StudentElection contract on Sepolia.
-// The contract changed (closeApplications, withdraw, getAllStudents, getAllCandidates),
-// so redeploy it and put the new address in frontend/.env.local:
+// After any contract change, redeploy it and put the new address in frontend/.env.local:
 //   VITE_CONTRACT_ADDRESS=0x...
 export const CONTRACT_ADDRESS = (import.meta.env.VITE_CONTRACT_ADDRESS ??
   '0x57669bD65CE0e94eb936825962E47b91B1c383fD') as `0x${string}`
@@ -110,6 +109,25 @@ export const STUDENT_ELECTION_ABI = [
   },
   {
     "type": "function",
+    "name": "candidateIdOf",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "candidates",
     "inputs": [
       {
@@ -143,16 +161,14 @@ export const STUDENT_ELECTION_ABI = [
         "name": "voteCount",
         "type": "uint256",
         "internalType": "uint256"
+      },
+      {
+        "name": "disqualified",
+        "type": "bool",
+        "internalType": "bool"
       }
     ],
     "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "closeApplications",
-    "inputs": [],
-    "outputs": [],
-    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -227,6 +243,11 @@ export const STUDENT_ELECTION_ABI = [
             "name": "voteCount",
             "type": "uint256",
             "internalType": "uint256"
+          },
+          {
+            "name": "disqualified",
+            "type": "bool",
+            "internalType": "bool"
           }
         ]
       }
@@ -574,19 +595,6 @@ export const STUDENT_ELECTION_ABI = [
   },
   {
     "type": "event",
-    "name": "ApplicationsClosed",
-    "inputs": [
-      {
-        "name": "candidateCount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "BlacklistUpdated",
     "inputs": [
       {
@@ -625,6 +633,31 @@ export const STUDENT_ELECTION_ABI = [
         "type": "string",
         "indexed": false,
         "internalType": "string"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "CandidateDisqualified",
+    "inputs": [
+      {
+        "name": "candidateId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "candidate",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "disqualified",
+        "type": "bool",
+        "indexed": false,
+        "internalType": "bool"
       }
     ],
     "anonymous": false
@@ -733,12 +766,6 @@ export const STUDENT_ELECTION_ABI = [
         "type": "address",
         "indexed": true,
         "internalType": "address"
-      },
-      {
-        "name": "candidateId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
       }
     ],
     "anonymous": false
