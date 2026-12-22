@@ -1,73 +1,79 @@
-import {
-  useAccount,
-  useConnect,
-  useDisconnect,
-  useReadContract,
-} from 'wagmi'
-import { injected } from 'wagmi/connectors'
+import { useEffect, useState } from 'react'
+import { useConfig, useConnection, useDisconnect, useSwitchChain } from 'wagmi'
+import { sepolia } from 'wagmi/chains'
 
-import {
-  CONTRACT_ADDRESS,
-  STUDENT_ELECTION_ABI,
-} from './contract'
+import { Login } from './components/Login.tsx'
+import { checkRole, type Role } from './hooks/roles'
+import { AdminDashboard } from './components/AdminDashboard.tsx'
+import { StudentDashboard } from './components/StudentDashboard.tsx'
+import { shortAddress } from './hooks/format.ts'
+
+const ROLE_KEY = 'student-election-role'
 
 function App() {
-  const { address, isConnected, chain } = useAccount()
-  const { connect } = useConnect()
-  const { disconnect } = useDisconnect()
+  const config = useConfig()
+  const { address, isConnected, chainId } = useConnection()
+  const { mutate: disconnect } = useDisconnect()
+  const { mutate: switchChain } = useSwitchChain()
+  const [role, setRole] = useState<Role | null>(
+    () => sessionStorage.getItem(ROLE_KEY) as Role | null,
+  )
+  const [roleError, setRoleError] = useState<string | null>(null)
 
-  const {
-    data: isStudent,
-    isLoading,
-    isError,
-  } = useReadContract({
-    address: CONTRACT_ADDRESS,
-    abi: STUDENT_ELECTION_ABI,
-    functionName: 'isStudent',
-    args: address ? [address] : undefined,
-  })
+  const login = (r: Role) => {
+    sessionStorage.setItem(ROLE_KEY, r)
+    setRoleError(null)
+    setRole(r)
+  }
+  const logout = () => {
+    sessionStorage.removeItem(ROLE_KEY)
+    setRole(null)
+    setRoleError(null)
+    disconnect()
+  }
 
-  const handleConnect = () => {
-    connect({
-      connector: injected(),
-    })
+  // Re-check the role whenever the wallet account changes (e.g. switched in MetaMask).
+  useEffect(() => {
+    if (!role || !address || chainId !== sepolia.id) return
+    let cancelled = false
+    checkRole(config, role, address)
+      .then((problem) => {
+        if (!cancelled) setRoleError(problem)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [config, role, address, chainId])
+
+  if (!role || !isConnected || !address) {
+    return <Login onLogin={login} />
   }
 
   return (
-    <div>
-      <h1>Student Election</h1>
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">Student Election</div>
+        <div className="topbar-right">
+          <span className={`badge ${role}`}>{role === 'admin' ? 'Admin' : 'Student'}</span>
+          <span className="mono" title={address}>{shortAddress(address)}</span>
+          <button className="secondary" onClick={logout}>Log out</button>
+        </div>
+      </header>
 
-      {!isConnected ? (
-        <button onClick={handleConnect}>
-          Connect MetaMask
-        </button>
+      {chainId !== sepolia.id ? (
+        <div className="alert error">
+          Your wallet is on the wrong network.{' '}
+          <button onClick={() => switchChain({ chainId: sepolia.id })}>Switch to Sepolia</button>
+        </div>
+      ) : roleError ? (
+        <div className="alert error">
+          {roleError} <button onClick={logout}>Back to login</button>
+        </div>
+      ) : role === 'admin' ? (
+        <AdminDashboard />
       ) : (
-        <>
-          <p>Wallet: {address}</p>
-          <p>Network: {chain?.name}</p>
-
-          <hr />
-
-          <h2>Student Status</h2>
-
-          {isLoading && <p>Checking...</p>}
-
-          {isError && (
-            <p>Unable to read student status.</p>
-          )}
-
-          {!isLoading && !isError && isStudent && (
-            <p>Registered Student</p>
-          )}
-
-          {!isLoading && !isError && !isStudent && (
-            <p>Not a registered student</p>
-          )}
-
-          <button onClick={() => disconnect()}>
-            Disconnect
-          </button>
-        </>
+        <StudentDashboard address={address} />
       )}
     </div>
   )

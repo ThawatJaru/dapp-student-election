@@ -9,6 +9,6 @@ export const config = createConfig({
     injected(),
   ],
   transports: {
-    [sepolia.id]: http(),
+    [sepolia.id]: http(import.meta.env.VITE_SEPOLIA_RPC_URL || undefined),
   },
 })

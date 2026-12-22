@@ -339,4 +339,70 @@ contract StudentElectionTest is Test {
         vm.expectRevert("Student is blacklisted");
         election.vote(1);
     }
+
+    //scenario: admin closes applications early and starts voting with fewer than 5 candidates
+    function test_CloseApplications_AllowsVotingWithFewerCandidates() public {
+        _registerEligibleStudent(candidate1);
+        _registerEligibleStudent(candidate2);
+        _applyAsCandidate(candidate1, "Best");
+        _applyAsCandidate(candidate2, "Toto");
+
+        vm.prank(admin);
+        election.closeApplications();
+        assertTrue(election.applicationsClosed());
+
+        vm.prank(admin);
+        election.startVoting();
+        assertTrue(election.isVotingActive());
+    }
+
+    function test_CloseApplications_OnlyAdmin() public {
+        _registerEligibleStudent(candidate1);
+        _applyAsCandidate(candidate1, "Best");
+
+        vm.prank(candidate1);
+        vm.expectRevert("Only admin can call this function");
+        election.closeApplications();
+    }
+
+    function test_CloseApplications_RevertsWithNoCandidates() public {
+        vm.prank(admin);
+        vm.expectRevert("No candidates registered");
+        election.closeApplications();
+    }
+
+    function test_Withdraw_SendsFeesToAdmin() public {
+        _registerFiveCandidates();
+        assertEq(address(election).balance, 5 * APPLICATION_FEE);
+
+        uint256 before = admin.balance;
+        vm.prank(admin);
+        election.withdraw();
+
+        assertEq(address(election).balance, 0);
+        assertEq(admin.balance, before + 5 * APPLICATION_FEE);
+    }
+
+    function test_Withdraw_OnlyAdmin() public {
+        _registerFiveCandidates();
+        vm.prank(candidate1);
+        vm.expectRevert("Only admin can call this function");
+        election.withdraw();
+    }
+
+    function test_GetAllStudentsAndCandidates() public {
+        _registerEligibleStudent(candidate1);
+        _registerEligibleStudent(student1);
+        _applyAsCandidate(candidate1, "Best");
+
+        address[] memory list = election.getAllStudents();
+        assertEq(list.length, 2);
+        assertEq(list[0], candidate1);
+        assertEq(list[1], student1);
+
+        StudentElection.Candidate[] memory cs = election.getAllCandidates();
+        assertEq(cs.length, 1);
+        assertEq(cs[0].wallet, candidate1);
+        assertEq(cs[0].name, "Best");
+    }
 }

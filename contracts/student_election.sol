@@ -31,6 +31,7 @@ contract StudentElection {
     }
 
     Candidate[] public candidates;
+    address[] private studentList; // every address ever registered, for the admin UI
     uint256 public votingStartTime;
     uint256 public votingEndTime;
     bool public applicationsClosed;
@@ -50,6 +51,8 @@ contract StudentElection {
     event TieDetected(uint256 maxVotes);
     event ElectionFinalized(uint256 indexed winnerId, address indexed winner, uint256 voteCount);
     event WinnerSelected(uint256 indexed winnerId, address indexed winner, uint256 voteCount);
+    event ApplicationsClosed(uint256 candidateCount);
+    event FeesWithdrawn(address indexed to, uint256 amount);
 
     constructor() {
         admin = msg.sender;
@@ -65,6 +68,7 @@ contract StudentElection {
         require(student != address(0), "Invalid student address");
         require(!isStudent[student], "Student already registered");
         isStudent[student] = true;
+        studentList.push(student);
         emit StudentStatusUpdated(student, true);
     }
 
@@ -135,6 +139,23 @@ contract StudentElection {
         }
     }
 
+    // admin closes applications early (fewer than MAX_CANDIDATES applied)
+    function closeApplications() external onlyAdmin {
+        require(!applicationsClosed, "Applications already closed");
+        require(candidates.length > 0, "No candidates registered");
+        applicationsClosed = true;
+        emit ApplicationsClosed(candidates.length);
+    }
+
+    // admin withdraws the application fees collected by the contract
+    function withdraw() external onlyAdmin {
+        uint256 amount = address(this).balance;
+        require(amount > 0, "Nothing to withdraw");
+        (bool ok, ) = payable(admin).call{value: amount}("");
+        require(ok, "Withdraw failed");
+        emit FeesWithdrawn(admin, amount);
+    }
+
     // admin starts voting after applications are closed
     function startVoting() external onlyAdmin {
         require(applicationsClosed, "Applications are still open");
@@ -165,6 +186,14 @@ contract StudentElection {
         hasVoted[msg.sender] = true;
 
         emit VoteCast(msg.sender, candidateId);
+    }
+
+    function getAllCandidates() external view returns (Candidate[] memory) {
+        return candidates;
+    }
+
+    function getAllStudents() external view returns (address[] memory) {
+        return studentList;
     }
 
     function getCandidateCount() external view returns (uint256) {
