@@ -20,6 +20,7 @@ contract StudentElection {
     mapping(address => bool) public isStudent;
     mapping(address => bool) public hasVoted;
     mapping(address => bool) public hasApplied;
+    mapping(address => uint256) public candidateIdOf; // 0 = not a candidate
 
     //candidate
     struct Candidate {
@@ -28,6 +29,7 @@ contract StudentElection {
         string name;
         string manifesto;
         uint256 voteCount;
+        bool disqualified; // set when the admin blacklists this candidate
     }
 
     Candidate[] public candidates;
@@ -47,12 +49,13 @@ contract StudentElection {
 
     event CandidateApplied(uint256 indexed candidateId, address indexed candidate, string name);
     event VotingStarted(uint256 startTime, uint256 endTime);
-    event VoteCast(address indexed voter, uint256 indexed candidateId);
+    // Records that a student voted, but not who they voted for (keeps the choice out of the event log)
+    event VoteCast(address indexed voter);
     event TieDetected(uint256 maxVotes);
     event ElectionFinalized(uint256 indexed winnerId, address indexed winner, uint256 voteCount);
     event WinnerSelected(uint256 indexed winnerId, address indexed winner, uint256 voteCount);
-    event ApplicationsClosed(uint256 candidateCount);
     event FeesWithdrawn(address indexed to, uint256 amount);
+    event CandidateDisqualified(uint256 indexed candidateId, address indexed candidate, bool disqualified);
 
     constructor() {
         admin = msg.sender;
@@ -97,12 +100,20 @@ contract StudentElection {
         emit EligibilityScoreUpdated(student, score);
     }
 
-    //Blacklist or remove student from blacklist
+    //Blacklist or remove student from blacklist.
+    //Blacklisting a candidate also disqualifies them: they can't receive votes or win.
     function setBlacklist(address student, bool status) external onlyAdmin {
         require(student != address(0), "Invalid student address");
         require(isStudent[student], "Student not registered");
+        require(!electionFinalized, "Election already finalized");
         isBlacklisted[student] = status;
         emit BlacklistUpdated(student, status);
+
+        uint256 candidateId = candidateIdOf[student];
+        if (candidateId != 0) {
+            candidates[candidateId - 1].disqualified = status;
+            emit CandidateDisqualified(candidateId, student, status);
+        }
     }
 
     // applying as candidate
@@ -126,25 +137,19 @@ contract StudentElection {
                 wallet: msg.sender,
                 name: name,
                 manifesto: manifesto,
-                voteCount: 0
+                voteCount: 0,
+                disqualified: false
             })
         );
 
         hasApplied[msg.sender] = true;
+        candidateIdOf[msg.sender] = candidateId;
 
         emit CandidateApplied(candidateId,msg.sender,name);
 
         if (candidates.length == MAX_CANDIDATES) {
             applicationsClosed = true;
         }
-    }
-
-    // admin closes applications early (fewer than MAX_CANDIDATES applied)
-    function closeApplications() external onlyAdmin {
-        require(!applicationsClosed, "Applications already closed");
-        require(candidates.length > 0, "No candidates registered");
-        applicationsClosed = true;
-        emit ApplicationsClosed(candidates.length);
     }
 
     // admin withdraws the application fees collected by the contract
@@ -156,11 +161,10 @@ contract StudentElection {
         emit FeesWithdrawn(admin, amount);
     }
 
-    // admin starts voting after applications are closed
+    // admin starts voting; this also closes applications, even if fewer than MAX_CANDIDATES applied
     function startVoting() external onlyAdmin {
-        require(applicationsClosed, "Applications are still open");
-        require(candidates.length > 0, "No candidates registered");
         require(votingStartTime == 0, "Voting already started");
+        require(_eligibleCandidateCount() > 0, "No eligible candidates");
 
         applicationsClosed = true;
 
@@ -181,11 +185,12 @@ contract StudentElection {
         uint256 index = candidateId - 1;
         require(index < candidates.length, "Invalid candidate");
         require(candidates[index].id == candidateId, "Invalid candidate");
+        require(!candidates[index].disqualified, "Candidate is disqualified");
 
         candidates[index].voteCount++;
         hasVoted[msg.sender] = true;
 
-        emit VoteCast(msg.sender, candidateId);
+        emit VoteCast(msg.sender);
     }
 
     function getAllCandidates() external view returns (Candidate[] memory) {
@@ -212,7 +217,7 @@ contract StudentElection {
         require(block.timestamp > votingEndTime, "Voting is still active");
         require(!electionFinalized, "Election already finalized");
         require(!tiePendingResolution, "Tie pending admin resolution");
-        require(candidates.length > 0, "No candidates");
+        require(_eligibleCandidateCount() > 0, "No eligible candidates");
 
         (uint256 maxVotes, uint256 tiedCount) = _getTopVoteStats();
 
@@ -234,6 +239,7 @@ contract StudentElection {
         uint256 index = candidateId - 1;
         require(index < candidates.length, "Invalid candidate");
         require(candidates[index].id == candidateId, "Invalid candidate");
+        require(!candidates[index].disqualified, "Candidate is disqualified");
 
         (uint256 maxVotes, ) = _getTopVoteStats();
         require(candidates[index].voteCount == maxVotes, "Candidate not tied for first place");
@@ -268,6 +274,7 @@ contract StudentElection {
         returns (uint256 maxVotes, uint256 tiedCount)
     {
         for (uint256 i = 0; i < candidates.length; i++) {
+            if (candidates[i].disqualified) continue;
             if (candidates[i].voteCount > maxVotes) {
                 maxVotes = candidates[i].voteCount;
                 tiedCount = 1;
@@ -283,11 +290,17 @@ contract StudentElection {
         returns (uint256)
     {
         for (uint256 i = 0; i < candidates.length; i++) {
-            if (candidates[i].voteCount == votes) {
+            if (!candidates[i].disqualified && candidates[i].voteCount == votes) {
                 return i;
             }
         }
         revert("No candidate found");
+    }
+
+    function _eligibleCandidateCount() internal view returns (uint256 count) {
+        for (uint256 i = 0; i < candidates.length; i++) {
+            if (!candidates[i].disqualified) count++;
+        }
     }
 
     function _setWinner(uint256 index) internal {

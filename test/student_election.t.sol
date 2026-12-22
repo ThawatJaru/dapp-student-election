@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 pragma solidity ^0.8.28;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, Vm} from "forge-std/Test.sol";
 import {StudentElection} from "../contracts/student_election.sol";
 
 contract StudentElectionTest is Test {
@@ -125,7 +125,7 @@ contract StudentElectionTest is Test {
             address wallet,
             string memory name,
             ,
-            uint256 voteCount
+            uint256 voteCount,
         ) = election.candidates(0);
 
         assertEq(id, 1);
@@ -176,13 +176,25 @@ contract StudentElectionTest is Test {
         assertEq(election.getCandidateCount(), 5);
     }
 
-    //admin start when applicant is not full
-    function test_StartVoting_RevertsWhileApplicationsOpen() public {
+    //admin starts voting before 5 candidates applied: applications close
+    function test_StartVoting_WithFewerCandidatesClosesApplications() public {
         _registerEligibleStudent(candidate1);
+        _registerEligibleStudent(candidate2);
         _applyAsCandidate(candidate1, "Alice");
 
         vm.prank(admin);
-        vm.expectRevert("Applications are still open");
+        election.startVoting();
+        assertTrue(election.applicationsClosed());
+        assertTrue(election.isVotingActive());
+
+        vm.prank(candidate2);
+        vm.expectRevert("Applications are closed");
+        election.applyAsCandidate{value: APPLICATION_FEE}("Late", "Too late");
+    }
+
+    function test_StartVoting_RevertsWithNoCandidates() public {
+        vm.prank(admin);
+        vm.expectRevert("No eligible candidates");
         election.startVoting();
     }
 
@@ -206,7 +218,7 @@ contract StudentElectionTest is Test {
         election.vote(1);
 
         assertTrue(election.hasVoted(student1));
-        (, , , , uint256 voteCount) = election.candidates(0);
+        (, , , , uint256 voteCount, ) = election.candidates(0);
         assertEq(voteCount, 1);
     }
 
@@ -340,37 +352,6 @@ contract StudentElectionTest is Test {
         election.vote(1);
     }
 
-    //scenario: admin closes applications early and starts voting with fewer than 5 candidates
-    function test_CloseApplications_AllowsVotingWithFewerCandidates() public {
-        _registerEligibleStudent(candidate1);
-        _registerEligibleStudent(candidate2);
-        _applyAsCandidate(candidate1, "Best");
-        _applyAsCandidate(candidate2, "Toto");
-
-        vm.prank(admin);
-        election.closeApplications();
-        assertTrue(election.applicationsClosed());
-
-        vm.prank(admin);
-        election.startVoting();
-        assertTrue(election.isVotingActive());
-    }
-
-    function test_CloseApplications_OnlyAdmin() public {
-        _registerEligibleStudent(candidate1);
-        _applyAsCandidate(candidate1, "Best");
-
-        vm.prank(candidate1);
-        vm.expectRevert("Only admin can call this function");
-        election.closeApplications();
-    }
-
-    function test_CloseApplications_RevertsWithNoCandidates() public {
-        vm.prank(admin);
-        vm.expectRevert("No candidates registered");
-        election.closeApplications();
-    }
-
     function test_Withdraw_SendsFeesToAdmin() public {
         _registerFiveCandidates();
         assertEq(address(election).balance, 5 * APPLICATION_FEE);
@@ -404,5 +385,118 @@ contract StudentElectionTest is Test {
         assertEq(cs.length, 1);
         assertEq(cs[0].wallet, candidate1);
         assertEq(cs[0].name, "Best");
+    }
+
+    //scenario: blacklisting a candidate disqualifies them
+    function test_BlacklistCandidate_Disqualifies() public {
+        _registerFiveCandidates();
+        vm.prank(admin);
+        election.setBlacklist(candidate2, true);
+
+        StudentElection.Candidate[] memory cs = election.getAllCandidates();
+        assertTrue(cs[1].disqualified);
+        assertFalse(cs[0].disqualified);
+    }
+
+    function test_Vote_RevertsForDisqualifiedCandidate() public {
+        _registerFiveCandidates();
+        _registerEligibleStudent(student1);
+        _startVoting();
+
+        vm.prank(admin);
+        election.setBlacklist(candidate2, true);
+
+        vm.prank(student1);
+        vm.expectRevert("Candidate is disqualified");
+        election.vote(2);
+
+        // the voter can still vote for someone else
+        vm.prank(student1);
+        election.vote(1);
+        assertTrue(election.hasVoted(student1));
+    }
+
+    function test_DisqualifiedCandidateCannotWin() public {
+        _registerFiveCandidates();
+        _registerEligibleStudent(student1);
+        _registerEligibleStudent(student2);
+        _registerEligibleStudent(student3);
+        _startVoting();
+
+        // candidate2 gets 2 votes, candidate1 gets 1
+        vm.prank(student1); election.vote(2);
+        vm.prank(student2); election.vote(2);
+        vm.prank(student3); election.vote(1);
+
+        vm.prank(admin);
+        election.setBlacklist(candidate2, true);
+
+        _warpPastVotingPeriod();
+        election.finalizeElection();
+
+        (uint256 winnerId, , , ) = election.getWinner();
+        assertEq(winnerId, 1);
+    }
+
+    function test_SelectWinner_RevertsForDisqualifiedCandidate() public {
+        _registerFiveCandidates();
+        _registerEligibleStudent(student1);
+        _registerEligibleStudent(student2);
+        _startVoting();
+
+        vm.prank(student1); election.vote(1);
+        vm.prank(student2); election.vote(2);
+        _warpPastVotingPeriod();
+        election.finalizeElection();
+        assertTrue(election.tiePendingResolution());
+
+        vm.prank(admin);
+        election.setBlacklist(candidate2, true);
+
+        vm.prank(admin);
+        vm.expectRevert("Candidate is disqualified");
+        election.selectWinner(2);
+
+        vm.prank(admin);
+        election.selectWinner(1);
+        (uint256 winnerId, , , ) = election.getWinner();
+        assertEq(winnerId, 1);
+    }
+
+    function test_StartVoting_RevertsWhenAllCandidatesDisqualified() public {
+        _registerEligibleStudent(candidate1);
+        _applyAsCandidate(candidate1, "Alice");
+        vm.prank(admin);
+        election.setBlacklist(candidate1, true);
+
+        vm.prank(admin);
+        vm.expectRevert("No eligible candidates");
+        election.startVoting();
+    }
+
+    function test_Unblacklist_Reinstates() public {
+        _registerFiveCandidates();
+        vm.startPrank(admin);
+        election.setBlacklist(candidate3, true);
+        election.setBlacklist(candidate3, false);
+        vm.stopPrank();
+        assertFalse(election.getAllCandidates()[2].disqualified);
+    }
+
+    //privacy: the vote event names the voter but not the candidate
+    function test_VoteEvent_DoesNotRevealChoice() public {
+        _registerFiveCandidates();
+        _registerEligibleStudent(student1);
+        _startVoting();
+
+        vm.recordLogs();
+        vm.prank(student1);
+        election.vote(3);
+
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 1);
+        assertEq(logs[0].topics.length, 2); // event signature + voter only
+        assertEq(logs[0].topics[0], keccak256("VoteCast(address)"));
+        assertEq(logs[0].data.length, 0);   // no candidate id in the data
     }
 }
