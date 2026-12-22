@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { useConfig, useConnect, useConnection, useConnectors, useSwitchChain } from 'wagmi'
+import { useConfig, useConnect, useConnection, useConnectors, useDisconnect, useSwitchChain } from 'wagmi'
 import { sepolia } from 'wagmi/chains'
 import { checkRole, type Role } from '../hooks/roles.ts'
 import { errorMessage } from '../hooks/useTx.ts'
+import { shortAddress } from '../hooks/format.ts'
 import { AdminIcon, BallotIllustration, Crest, StudentIcon } from './art'
 
 export function Login({ onLogin }: { onLogin: (role: Role) => void }) {
@@ -11,6 +12,7 @@ export function Login({ onLogin }: { onLogin: (role: Role) => void }) {
   const connectors = useConnectors()
   const { mutateAsync: connectAsync } = useConnect()
   const { mutateAsync: switchChainAsync } = useSwitchChain()
+  const { mutate: disconnect } = useDisconnect()
   const [busy, setBusy] = useState<Role | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -54,7 +56,7 @@ export function Login({ onLogin }: { onLogin: (role: Role) => void }) {
           <h1>Your voice, <span className="gold">your vote.</span></h1>
           <p>
             Choose the students who will represent you. Every vote is counted on the
-            blockchain, so results are transparent and can't be changed.
+            blockchain, the results can't be changed.
           </p>
           <ol className="how">
             <li><span>1</span>Register with the admin</li>
@@ -67,7 +69,7 @@ export function Login({ onLogin }: { onLogin: (role: Role) => void }) {
 
       <section className="login-panel">
         <h2>Sign in</h2>
-        <p className="muted">Use your MetaMask wallet. Your role is checked on the blockchain.</p>
+        <p className="muted">Use your MetaMask wallet</p>
 
         <div className="login-options">
           <button className="login-card admin" disabled={busy !== null} onClick={() => login('admin')}>
@@ -91,7 +93,21 @@ export function Login({ onLogin }: { onLogin: (role: Role) => void }) {
         </div>
 
         {connection.address && (
-          <p className="muted small">Connected wallet: <span className="mono">{connection.address}</span></p>
+          <div className="connected">
+            <span className="muted small">
+              Connected wallet: <span className="mono" title={connection.address}>{shortAddress(connection.address)}</span>
+            </span>
+            <button
+              className="secondary"
+              disabled={busy !== null}
+              onClick={() => {
+                setError(null)
+                disconnect()
+              }}
+            >
+              Log out
+            </button>
+          </div>
         )}
         {error && <p className="alert error">{error}</p>}
       </section>
